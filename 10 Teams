@@ -1,14 +1,137 @@
 import tkinter as tk
-from tkinter import filedialog, messagebox
+from tkinter import filedialog, messagebox, colorchooser
 import csv
 
 def create_standings_table():
     root = tk.Tk()
     root.title("Game Standings Manager")
 
-    entries = []       # Stores references to all input boxes
-    all_labels = []    # Stores header and rank labels for zooming
-    current_font_size = [10]  # Tracks current zoom level
+    entries = []             # Stores references to all input boxes
+    all_labels = []          # Stores header and rank labels for zooming
+    header_widgets = []      # Stores header labels for column resizing
+    rank_labels = []         # Stores Rank 1-10 labels
+    current_font_size = [10] # Tracks current zoom level
+
+    # Compact default column widths
+    col_widths = [5, 22, 8, 9]
+
+    # --- COLOR MANAGEMENT ---
+    def get_contrast_text(hex_color):
+        # Automatically choose white or black text depending on background brightness
+        hex_color = hex_color.lstrip("#")
+        r, g, b = int(hex_color[0:2], 16), int(hex_color[2:4], 16), int(hex_color[4:6], 16)
+        brightness = (r * 299 + g * 587 + b * 114) / 1000
+        return "#000000" if brightness > 128 else "#ffffff"
+
+    def lighten_hex(hex_color, amount=0.75):
+        # Creates a softer matching shade for the entry boxes
+        hex_color = hex_color.lstrip("#")
+        r, g, b = int(hex_color[0:2], 16), int(hex_color[2:4], 16), int(hex_color[4:6], 16)
+        r = int(r + (255 - r) * amount)
+        g = int(g + (255 - g) * amount)
+        b = int(b + (255 - b) * amount)
+        return f"#{r:02x}{g:02x}{b:02x}"
+
+    def apply_row_color(row_idx, chosen_hex):
+        # row_idx is 0-based (0 = Rank 1, 9 = Rank 10)
+        rank_bg = chosen_hex
+        rank_fg = get_contrast_text(rank_bg)
+
+        # Keep very dark colors dark across the whole row, otherwise use a soft tint for readability
+        hex_clean = chosen_hex.lstrip("#")
+        r, g, b = int(hex_clean[0:2], 16), int(hex_clean[2:4], 16), int(hex_clean[4:6], 16)
+        brightness = (r * 299 + g * 587 + b * 114) / 1000
+
+        if brightness < 80:
+            entry_bg = chosen_hex
+        else:
+            entry_bg = lighten_hex(chosen_hex, 0.72)
+
+        entry_fg = get_contrast_text(entry_bg)
+
+        rank_labels[row_idx].config(bg=rank_bg, fg=rank_fg)
+        for box in entries[row_idx]:
+            box.config(bg=entry_bg, fg=entry_fg, insertbackground=entry_fg)
+
+    def pick_row_color(row_idx):
+        current_bg = rank_labels[row_idx].cget("bg")
+        color_code = colorchooser.askcolor(
+            color=current_bg,
+            title=f"Choose Color for Rank {row_idx + 1}"
+        )[1]
+        if color_code:
+            apply_row_color(row_idx, color_code)
+
+    def reset_default_colors():
+        for row in range(1, 11):
+            idx = row - 1
+            if row <= 3:
+                rank_labels[idx].config(bg="#81c784", fg="#000000")
+                for box in entries[idx]:
+                    box.config(bg="#e8f5e9", fg="#000000", insertbackground="#000000")
+            elif row >= 8:
+                rank_labels[idx].config(bg="#1e1e1e", fg="#ffffff")
+                for box in entries[idx]:
+                    box.config(bg="#2c2c2c", fg="#ffffff", insertbackground="#ffffff")
+            else:
+                rank_labels[idx].config(bg="#f5f5f5", fg="#000000")
+                for box in entries[idx]:
+                    box.config(bg="#ffffff", fg="#000000", insertbackground="#000000")
+
+    def open_color_menu():
+        # Opens a small popup menu so you can pick any Rank (1-10) or Reset Colors
+        menu = tk.Menu(root, tearoff=0)
+        for r in range(10):
+            menu.add_command(
+                label=f"Rank {r + 1} Color...",
+                command=lambda idx=r: pick_row_color(idx)
+            )
+        menu.add_separator()
+        menu.add_command(label="Reset Default Colors", command=reset_default_colors)
+        
+        # Position menu right below the Colors button
+        x = color_btn.winfo_rootx()
+        y = color_btn.winfo_rooty() + color_btn.winfo_height()
+        menu.tk_popup(x, y)
+
+    # --- COLUMN DRAG-RESIZE LOGIC ---
+    drag_data = {"col": None, "start_x": 0, "start_width": 0}
+
+    def on_header_motion(event, col_idx):
+        widget = event.widget
+        if event.x >= widget.winfo_width() - 8:
+            widget.config(cursor="sb_h_double_arrow")
+        else:
+            widget.config(cursor="")
+
+    def on_header_press(event, col_idx):
+        widget = event.widget
+        if event.x >= widget.winfo_width() - 8:
+            drag_data["col"] = col_idx
+            drag_data["start_x"] = event.x_root
+            drag_data["start_width"] = col_widths[col_idx]
+
+    def on_header_drag(event):
+        col_idx = drag_data["col"]
+        if col_idx is not None:
+            px_per_char = max(6, int(current_font_size[0] * 0.75))
+            delta_chars = (event.x_root - drag_data["start_x"]) // px_per_char
+            new_width = max(3, drag_data["start_width"] + delta_chars)
+            col_widths[col_idx] = new_width
+
+            header_widgets[col_idx].config(width=new_width)
+            if col_idx == 0:
+                for lbl in rank_labels:
+                    lbl.config(width=new_width)
+            else:
+                for row_boxes in entries:
+                    row_boxes[col_idx - 1].config(width=new_width)
+
+            root.update_idletasks()
+            root.geometry("")
+
+    def on_header_release(event):
+        drag_data["col"] = None
 
     # --- ZOOM FUNCTIONS ---
     def apply_zoom(new_size):
@@ -46,7 +169,7 @@ def create_standings_table():
     root.bind("<Control-0>", zoom_reset)
     root.bind("<Control-MouseWheel>", on_ctrl_wheel)
 
-    # --- AUTO-SORT FUNCTION ---
+    # --- AUTO-SORT BY POINTS ---
     def sort_by_points(event=None):
         filled_rows = []
         empty_rows = []
@@ -56,25 +179,17 @@ def create_standings_table():
             matches_str = row_boxes[1].get().strip()
             pts_str = row_boxes[2].get().strip()
 
-            if name or pts_str or (matches_str and matches_str != "0"):
+            if name or matches_str or pts_str:
                 try:
                     pts_val = float(pts_str)
                 except ValueError:
-                    pts_val = -float("inf")
-
-                try:
-                    matches_val = int(float(matches_str))
-                except ValueError:
-                    matches_val = -float("inf")
-
-                filled_rows.append((pts_val, matches_val, name, matches_str, pts_str))
+                    pts_val = -float('inf')
+                filled_rows.append((pts_val, name, matches_str, pts_str))
             else:
-                empty_rows.append(("", "0", ""))
+                empty_rows.append(("", "", ""))
 
-        # Sort by Points descending (-x[0]), then Matches descending (-x[1])
-        filled_rows.sort(key=lambda x: (-x[0], -x[1]))
-
-        all_rows = [(r[2], r[3], r[4]) for r in filled_rows] + empty_rows
+        filled_rows.sort(key=lambda x: x[0], reverse=True)
+        all_rows = [(r[1], r[2], r[3]) for r in filled_rows] + empty_rows
 
         for row_idx, data in enumerate(all_rows):
             for col_idx in range(3):
@@ -96,6 +211,7 @@ def create_standings_table():
             with open(file_path, mode="w", newline="", encoding="utf-8") as file:
                 writer = csv.writer(file)
                 writer.writerow(["Rank", "Game Name", "Matches", "Points"])
+                
                 for row_idx, row_boxes in enumerate(entries, start=1):
                     row_data = [row_idx] + [box.get() for box in row_boxes]
                     writer.writerow(row_data)
@@ -114,12 +230,14 @@ def create_standings_table():
         try:
             with open(file_path, mode="r", newline="", encoding="utf-8") as file:
                 reader = csv.reader(file)
-                next(reader, None)  # Skip header
+                next(reader, None)
+                
                 for row_idx, row_data in enumerate(reader):
                     if row_idx < len(entries) and len(row_data) >= 4:
                         for col_idx in range(3):
                             entries[row_idx][col_idx].delete(0, tk.END)
                             entries[row_idx][col_idx].insert(0, row_data[col_idx + 1])
+            
             sort_by_points()
             root.title(f"Game Standings - {file_path.split('/')[-1]}")
         except Exception as e:
@@ -128,104 +246,95 @@ def create_standings_table():
     def clear_table():
         if messagebox.askyesno("Clear Table", "Clear all entries to start a new table?"):
             for row_boxes in entries:
-                row_boxes[0].delete(0, tk.END)
-                row_boxes[1].delete(0, tk.END)
-                row_boxes[1].insert(0, "0")
-                row_boxes[2].delete(0, tk.END)
+                for box in row_boxes:
+                    box.delete(0, tk.END)
             root.title("Game Standings Manager - New Table")
 
-    # --- TOP TOOLBAR ---
-    toolbar = tk.Frame(root, pady=8, padx=10, bg="#dcdcdc")
+    # --- COMPACT TOP TOOLBAR ---
+    toolbar = tk.Frame(root, pady=6, padx=6, bg="#dcdcdc")
     toolbar.pack(fill=tk.X)
 
-    tk.Button(toolbar, text="New / Clear", command=clear_table, width=11).pack(side=tk.LEFT, padx=3)
-    tk.Button(toolbar, text="Open...", command=load_table, width=10).pack(side=tk.LEFT, padx=3)
-    tk.Button(toolbar, text="Sort Now", command=sort_by_points, width=9).pack(side=tk.LEFT, padx=3)
+    tk.Button(toolbar, text="New", command=clear_table, width=5).pack(side=tk.LEFT, padx=2)
+    tk.Button(toolbar, text="Open", command=load_table, width=5).pack(side=tk.LEFT, padx=2)
+    tk.Button(toolbar, text="Sort", command=sort_by_points, width=5).pack(side=tk.LEFT, padx=2)
 
-    tk.Button(toolbar, text="Zoom -", command=zoom_out, width=7).pack(side=tk.LEFT, padx=(12, 2))
-    tk.Button(toolbar, text="100%", command=zoom_reset, width=5).pack(side=tk.LEFT, padx=2)
-    tk.Button(toolbar, text="Zoom +", command=zoom_in, width=7).pack(side=tk.LEFT, padx=2)
+    color_btn = tk.Button(toolbar, text="Colors", command=open_color_menu, width=6)
+    color_btn.pack(side=tk.LEFT, padx=2)
 
-    tk.Button(toolbar, text="Save As...", command=save_table, width=11, bg="#4CAF50", fg="white").pack(side=tk.RIGHT, padx=3)
+    tk.Button(toolbar, text="-", command=zoom_out, width=2).pack(side=tk.LEFT, padx=(6, 1))
+    tk.Button(toolbar, text="100%", command=zoom_reset, width=4).pack(side=tk.LEFT, padx=1)
+    tk.Button(toolbar, text="+", command=zoom_in, width=2).pack(side=tk.LEFT, padx=1)
+
+    tk.Button(toolbar, text="Save As", command=save_table, width=7, bg="#4CAF50", fg="white").pack(side=tk.RIGHT, padx=2)
 
     # --- MAIN TABLE CONTAINER ---
-    table_frame = tk.Frame(root, padx=15, pady=15)
+    table_frame = tk.Frame(root, padx=8, pady=8)
     table_frame.pack(fill=tk.BOTH, expand=1)
 
     # --- TABLE HEADERS ---
     headers = ["Rank", "Game Name", "Matches", "Points"]
-    widths = [8, 30, 12, 12]
 
     for col, text in enumerate(headers):
         header = tk.Label(
-            table_frame,
-            text=text,
-            font=("Arial", current_font_size[0], "bold"),
-            bg="#e0e0e0",
-            relief="ridge",
-            width=widths[col],
-            pady=6
+            table_frame, 
+            text=text, 
+            font=("Arial", current_font_size[0], "bold"), 
+            bg="#e0e0e0", 
+            relief="ridge", 
+            width=col_widths[col],
+            pady=5
         )
         header.grid(row=0, column=col, sticky="nsew")
+        
+        header.bind("<Motion>", lambda e, c=col: on_header_motion(e, c))
+        header.bind("<ButtonPress-1>", lambda e, c=col: on_header_press(e, c))
+        header.bind("<B1-Motion>", on_header_drag)
+        header.bind("<ButtonRelease-1>", on_header_release)
+
         all_labels.append(header)
+        header_widgets.append(header)
 
     # --- TABLE ROWS (1 to 10) ---
     for row in range(1, 11):
         row_entries = []
-
-        if row <= 3:
-            rank_bg = "#81c784"
-            entry_bg = "#e8f5e9"
-            text_fg = "#000000"
-            cursor_fg = "#000000"
-        elif row >= 8:
-            rank_bg = "#1e1e1e"
-            entry_bg = "#2c2c2c"
-            text_fg = "#ffffff"
-            cursor_fg = "#ffffff"
-        else:
-            rank_bg = "#f5f5f5"
-            entry_bg = "#ffffff"
-            text_fg = "#000000"
-            cursor_fg = "#000000"
+        idx = row - 1
 
         rank_label = tk.Label(
-            table_frame,
-            text=str(row),
-            font=("Arial", current_font_size[0], "bold"),
-            bg=rank_bg,
-            fg=text_fg,
-            relief="ridge",
-            width=widths[0],
-            pady=4
+            table_frame, 
+            text=str(row), 
+            font=("Arial", current_font_size[0], "bold"), 
+            relief="ridge", 
+            width=col_widths[0],
+            pady=3,
+            cursor="hand2"
         )
         rank_label.grid(row=row, column=0, sticky="nsew")
+        
+        # Clicking any Rank number opens the color picker for that row
+        rank_label.bind("<Button-1>", lambda e, r=idx: pick_row_color(r))
+
         all_labels.append(rank_label)
+        rank_labels.append(rank_label)
 
         for col in range(1, 4):
             entry = tk.Entry(
-                table_frame,
-                font=("Arial", current_font_size[0]),
-                width=widths[col],
-                bg=entry_bg,
-                fg=text_fg,
-                insertbackground=cursor_fg,
+                table_frame, 
+                font=("Arial", current_font_size[0]), 
+                width=col_widths[col],
                 justify="center" if col > 1 else "left"
             )
             entry.grid(row=row, column=col, sticky="nsew", padx=1, pady=1)
-
-            # Auto-sort when leaving or pressing Enter on Matches (col 2) OR Points (col 3)
-            if col in (2, 3):
+            
+            if col == 3:
                 entry.bind("<Return>", sort_by_points)
                 entry.bind("<FocusOut>", sort_by_points)
-
-            # Default "0" now goes into Matches (col 2)
-            if col == 2:
-                entry.insert(0, "0")
-
+                
             row_entries.append(entry)
-
+        
         entries.append(row_entries)
+
+    # Apply the initial green (1-3) and black (8-10) colors
+    reset_default_colors()
 
     root.mainloop()
 
